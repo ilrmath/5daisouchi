@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>5大装置 — 補助記憶“テキストファイル生成”＋双方向メモリ⇄ALU（v19.1）</title>
+<style>
+  :root{ --bg:#0b1020; --panel:#111a33; --line:#26365f; --accent:#5cc8ff;
+    --in:#7dd3fc; --mem:#a78bfa; --ctrl:#f472b6; --alu:#fb7185; --out:#4ade80; --disk:#fb923c; --cpu:#ffd166; }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;background:linear-gradient(180deg,#0b1020,#09152e);color:#eaf2ff;font-family:system-ui,-apple-system,Segoe UI,Roboto,"Noto Sans JP",sans-serif}
+  header{position:sticky;top:0;background:#0b1020cc;backdrop-filter:blur(4px);border-bottom:1px solid #1b2746;z-index:10}
+  header .wrap{max-width:1200px;margin:0 auto;padding:12px 16px;display:flex;justify-content:space-between;gap:12px;align-items:center}
+  h1{margin:0;font-size:clamp(16px,2.2vw,22px)}
+  .hint{font-size:12px;opacity:.85;text-align:right;min-width:180px}
+  main{max-width:1200px;margin:0 auto;display:grid;grid-template-columns:360px 1fr;gap:14px;padding:14px}
+  @media (max-width:960px){main{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid #1b2746;border-radius:14px;box-shadow:0 10px 30px #0008}
+  .card h2{margin:0;padding:10px 14px;border-bottom:1px solid #1b2746;font-size:16px}
+  .card .body{padding:12px 14px;position:relative}
+  .controls{display:grid;gap:10px}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  input,select,button{background:#0c1430;color:#eaf2ff;border:1px solid #2a3666;border-radius:10px;padding:10px 12px;font:inherit}
+  input[type="text"]{width:100%}
+  input[type="range"]{padding:0;flex-grow:1;min-width:110px}
+  button{cursor:pointer;transition:.2s}
+  button:hover{transform:translateY(-1px);box-shadow:0 6px 18px #0006}
+  .play{background:#0e2b22;border-color:#2e6e4d}
+  .step{background:#10213f;border-color:#3a58aa}
+  .reset{background:#2a0e0e;border-color:#7c2a2a}
+  .pill{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:999px;background:#0c1430;border:1px solid #1b2746;font-size:12px}
+  .dot{width:14px;height:14px;border-radius:50%}
+  .in{background:var(--in)} .mem{background:var(--mem)} .ctrl{background:var(--ctrl)} .alu{background:var(--alu)} .out{background:var(--out)} .disk{background:var(--disk)}
+  .legend{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .stage{position:relative}
+  svg{width:100%;height:700px;display:block}
+  .n{filter:drop-shadow(0 6px 12px #0007)}
+  .bg{fill:#0c1430;stroke:#1f305a;stroke-width:2}
+  .t{fill:#eef6ff;font-weight:700;font-size:22px}
+  .s{fill:#cfe1ff;font-size:12px}
+  .bus{stroke:#2a3b66;stroke-width:5;fill:none;marker-end:url(#arrow)}
+  .active{stroke:var(--accent)!important}
+  .packet{fill:var(--accent);stroke:#082032;stroke-width:1;filter:url(#glow)}
+  .screen text{font-family:ui-monospace,Menlo,monospace}
+  .kbd{font-family:ui-monospace,Menlo,monospace}
+  .toast{position:fixed;right:16px;bottom:16px;background:#0c1430;border:1px solid #1b2746;padding:10px 12px;border-radius:12px;box-shadow:0 12px 28px #0007;opacity:0;transform:translateY(12px);transition:.3s}
+  .toast.show{opacity:1;transform:none}
+  .cpu-box{stroke:var(--cpu);stroke-width:3;stroke-dasharray:8 6;fill:rgba(255,209,102,.12)}
+  .cpu-label{fill:var(--cpu);font-weight:700}
+  .stage-status{fill:#a7c0ff;font-size:20px;font-weight:700;text-anchor:middle}
+  /* ファイルカード */
+  #fileCard{position:absolute;right:12px;bottom:12px;width:330px;max-width:46%;background:#0e1b3d;border:1px solid #345;border-radius:12px;box-shadow:0 10px 24px #0007;display:none}
+  #fileCard header{padding:8px 10px;border-bottom:1px solid #2c3e6e;font-weight:700}
+  #fileCard pre{margin:0;padding:10px;color:#d8e6ff;font-family:ui-monospace,Menlo,monospace;white-space:pre-wrap;line-height:1.28;max-height:180px;overflow:auto}
+  #progress{height:6px;background:#0c2f78;margin:0 10px 10px;border-radius:6px;overflow:hidden}
+  #bar{height:100%;width:0;background:#5cc8ff}
+  .bubble{position:absolute;padding:8px 10px;background:#13306b;border:1px solid #345;border-radius:10px;box-shadow:0 8px 18px #0006;pointer-events:none;opacity:0;transition:.18s}
+</style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <h1>5大装置についての学習(処理の種類を選び, 入力データを入れて実行🔘🐈)</h1>
+      <div id="header-hint" class="hint">準備完了</div>
+    </div>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>操作パネル</h2>
+      <div class="body controls">
+        <div class="row"><label for="mode">処理の種類：</label>
+          <select id="mode">
+            <option value="text">文字処理（小→大）</option>
+            <option value="math">計算処理（式を計算）</option>
+          </select>
+        </div>
+        <div class="row"><label for="data">入力データ：</label></div>
+        <input id="data" type="text" value="hello" placeholder="例：hello / 67*18-1" />
+        <div class="row">
+          <button id="play" class="play">▶ 再生/一時停止</button>
+          <button id="step" class="step">⏭ 1ステップ</button>
+          <button id="reset" class="reset">⟲ リセット</button>
+        </div>
+        <div class="row" style="align-items:center;justify-content:space-between;gap:10px">
+          <label for="speed">再生速度：</label>
+          <input id="speed" type="range" min="0.5" max="3.0" value="1.0" step="0.1">
+          <span id="speedVal" style="font-weight:700;font-size:14px;min-width:45px;text-align:right">1.0x</span>
+        </div>
+        <div class="legend">
+          <div class="pill"><span class="dot in"></span>入力装置</div>
+          <div class="pill"><span class="dot out"></span>出力装置</div>
+          <div class="pill"><span class="dot ctrl"></span>制御装置</div>
+          <div class="pill"><span class="dot alu"></span>演算装置</div>
+          <div class="pill"><span class="dot mem"></span>主記憶装置</div>
+          <div class="pill"><span class="dot disk"></span>補助記憶装置</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card stage">
+      <h2>図解ステージ</h2>
+      <div class="body" id="stage">
+        <svg id="svgRoot" viewBox="0 0 1000 700" role="img" aria-label="5大装置の接続図">
+          <defs>
+            <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+              <feGaussianBlur stdDeviation="6" result="b"/>
+              <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+            </filter>
+            <marker id="arrow" markerWidth="10" markerHeight="8" refX="10" refY="4" orient="auto">
+              <polygon points="0,0 10,4 0,8" fill="#2a3b66" />
+            </marker>
+          </defs>
+          <!-- BUS: すべて主記憶の辺に正しく当てる（左:460,165 / 右:620,165 / 左下:460,185） -->
+          <path id="p-im" class="bus" d="M150,150 C260,160 360,165 460,165"/>
+          <path id="p-mc" class="bus" d="M620,165 C660,165 700,160 740,150"/>
+          <path id="p-ca" class="bus" d="M740,170 C740,220 740,260 740,310"/>
+          <path id="p-am" class="bus" d="M720,310 C680,260 660,210 620,165"/>
+          <path id="p-ma" class="bus" d="M620,165 C660,210 680,260 720,310"/>
+          <path id="p-mo" class="bus" d="M460,165 C360,240 300,360 170,420"/>
+          <path id="p-md" class="bus" d="M460,185 C460,320 400,520 320,640"/>
+
+          <!-- CPU枠 -->
+          <rect class="cpu-box" x="650" y="90" width="300" height="360" rx="18" ry="18"/>
+          <text class="cpu-label" x="660" y="82">CPU（制御＋演算）</text>
+
+          <!-- NODES -->
+          <g id="n-in" class="n" transform="translate(70,105)">
+            <rect class="bg" rx="14" ry="14" width="170" height="90" />
+            <text x="12" y="24" class="t">入力装置</text>
+            <text x="12" y="46" class="s">キーボード/マイク</text>
+          </g>
+          <g id="n-mem" class="n" transform="translate(460,105)">
+            <rect class="bg" rx="14" ry="14" width="160" height="120" />
+            <text x="12" y="24" class="t">主記憶装置</text>
+            <text x="12" y="46" class="s">メモリ</text>
+          </g>
+          <g id="n-ctrl" class="n" transform="translate(740,105)">
+            <rect class="bg" rx="14" ry="14" width="180" height="90" />
+            <text x="12" y="24" class="t">制御装置</text>
+            <text x="12" y="46" class="s">命令の取り出し/司令</text>
+          </g>
+          <g id="n-alu" class="n" transform="translate(680,300)">
+            <rect class="bg" rx="14" ry="14" width="160" height="90" />
+            <text x="12" y="24" class="t">演算装置</text>
+            <text x="12" y="46" class="s">計算・論理（ALU）</text>
+          </g>
+          <g id="n-out" class="n" transform="translate(70,390)">
+            <rect class="bg" rx="14" ry="14" width="210" height="90" />
+            <text x="12" y="24" class="t">出力装置</text>
+            <text x="12" y="46" class="s">ディスプレイ/プリンタ</text>
+            <g class="screen" transform="translate(22,52)"><rect width="170" height="30" rx="6" fill="#0a122b" stroke="#1f305a"/><text id="monitor" x="10" y="22" fill="#d1eaff" class="kbd">ここに結果</text></g>
+          </g>
+          <g id="n-disk" class="n" transform="translate(320,640)">
+            <rect class="bg" rx="14" ry="14" width="170" height="60" />
+            <text x="12" y="24" class="t">補助記憶装置</text>
+            <text x="12" y="46" class="s">SSD/HDD</text>
+          </g>
+
+          <!-- packets -->
+          <circle id="pkt" class="packet" r="9" cx="0" cy="0" visibility="hidden" />
+
+          <!-- ステータス -->
+          <text id="status" class="stage-status" x="500" y="36">準備完了</text>
+        </svg>
+
+        <!-- ファイルカード（HTML） -->
+        <div id="fileCard">
+          <header id="fileName">result.txt</header>
+          <div id="progress"><div id="bar"></div></div>
+          <pre id="fileText"></pre>
+        </div>
+
+        <div id="bubble" class="bubble"></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast">準備完了</div>
+
+<script>
+(() => {
+  const $ = (q) => document.querySelector(q);
+  const pkt = $('#pkt');
+  const monitor = $('#monitor');
+  const toast = $('#toast');
+  const status = $('#status');
+  const headerHint = $('#header-hint');
+  const speedSlider = $('#speed');
+  const speedVal = $('#speedVal');
+
+  const fileCard = $('#fileCard');
+  const fileName = $('#fileName');
+  const fileText = $('#fileText');
+  const bar = $('#bar');
+  const bubble = $('#bubble');
+
+  const pipes = {
+    im: $('#p-im'), mc: $('#p-mc'), ca: $('#p-ca'), am: $('#p-am'),
+    ma: $('#p-ma'), mo: $('#p-mo'), md: $('#p-md')
+  };
+
+  function say(m){ toast.textContent=m; toast.classList.add('show'); clearTimeout(say.t); say.t=setTimeout(()=>toast.classList.remove('show'),1200); }
+  function setActive(p){ Object.values(pipes).forEach(x=>x && x.classList.remove('active')); if(p) p.classList.add('active'); }
+
+  function processVal(v){
+    const mode = $('#mode').value;
+    if(mode==='text') return String(v).toUpperCase();
+    const safe = String(v).replace(/[^0-9+\-*/()% .]/g,'');
+    try { const r = Function('return('+safe+')')(); return Number.isFinite(r)?r:'NaN'; } catch(e){ return '式エラー'; }
+  }
+
+  function travel(path, ms){
+    return new Promise(res=>{
+      const L = path.getTotalLength();
+      const p0 = path.getPointAtLength(0);
+      pkt.setAttribute('visibility','visible');
+      pkt.setAttribute('cx', p0.x); pkt.setAttribute('cy', p0.y);
+      const t0 = performance.now();
+      function f(t){ const k=Math.min(1,(t-t0)/ms); const p=path.getPointAtLength(L*k); pkt.setAttribute('cx',p.x); pkt.setAttribute('cy',p.y); if(k<1) requestAnimationFrame(f); else res(); }
+      requestAnimationFrame(f);
+    });
+  }
+
+  function resetFile(){ fileCard.style.display='none'; fileText.textContent=''; bar.style.width='0%'; }
+  function typeText(s, spd=14){ return new Promise(resolve=>{ let i=0; function step(){ if(i<=s.length){ fileText.textContent=s.slice(0,i); i++; setTimeout(step,Math.max(1,spd)); } else resolve(); } step(); }); }
+  function fillBar(ms){ return new Promise(resolve=>{ const t0=performance.now(); const tick=()=>{ const k=Math.min(1,(performance.now()-t0)/ms); bar.style.width=(k*100).toFixed(0)+'%'; if(k<1) requestAnimationFrame(tick); else resolve(); }; tick(); }); }
+
+  const nodeCenters = { mem:{x:540,y:165}, alu:{x:760,y:345} };
+  function showBubble(text, who){
+    const stage = document.getElementById('stage');
+    const svg = document.getElementById('svgRoot');
+    const pt = svg.createSVGPoint();
+    const c = who==='mem' ? nodeCenters.mem : nodeCenters.alu;
+    pt.x = c.x; pt.y = c.y - 50;
+    const screenCTM = svg.getScreenCTM();
+    const p2 = pt.matrixTransform(screenCTM);
+    const stageRect = stage.getBoundingClientRect();
+    bubble.textContent = text;
+    bubble.style.left = (p2.x - stageRect.left - bubble.offsetWidth/2) + 'px';
+    bubble.style.top  = (p2.y - stageRect.top) + 'px';
+    bubble.style.opacity = 1;
+    setTimeout(()=>{ bubble.style.opacity = 0; }, 900);
+  }
+
+  // --- ステップ（双方向を常時含める） ---
+  const stepsBase = [
+    {label:'① 入力装置 → 主記憶', pipe:'im', on:c=>{ c.raw = $('#data').value; }},
+    {label:'⑤ 主記憶に保存', wait:220},
+    {label:'③ 制御装置が命令を取得', pipe:'mc', wait:220},
+    // 双方向往復
+    {label:'④ 演算装置が処理を実行（1/2）', pipe:'ca', on:c=>{ c.res = processVal(c.raw); }, wait:240},
+    {label:'④ 演算装置 → 主記憶へ中間結果', pipe:'am', wait:240, on:()=>{ showBubble('中間結果を送る', 'alu'); }},
+    {label:'⑤ 主記憶 → 演算装置へ問い直し（双方向）', pipe:'ma', wait:280, on:c=>{ showBubble(`「${c.raw} = ${c.res}」で合ってる？`, 'mem'); }},
+    {label:'④ 演算装置 → 主記憶へ応答・確定', pipe:'am', wait:260, on:()=>{ showBubble('OK、確定', 'alu'); }},
+    // 保存と出力
+    {label:'⑤ 主記憶 → 補助記憶（保存）', pipe:'md'},
+    {label:'補助記憶：ファイルを書き込み中…', on: async (c, speed)=>{
+      fileCard.style.display = 'block';
+      fileName.textContent = 'result.txt';
+      const now=new Date(); const ts=now.toISOString().replace('T',' ').slice(0,19);
+      const content = ['# result.txt','timestamp: '+ts,'input:    '+c.raw,'output:   '+c.res,''].join('\n');
+      await Promise.all([
+        typeText(content, 18/ (parseFloat(speedSlider.value)||1) ),
+        fillBar(900/ (parseFloat(speedSlider.value)||1) )
+      ]);
+    }},
+    {label:'② 出力に表示', pipe:'mo', on:c=>{ monitor.textContent = String(c.res); }}
+  ];
+
+  function duration(base){ const sp = parseFloat(speedSlider.value)||1; return base/ sp; }
+
+  let run=false, idx=0, ctx={raw:'',res:''};
+  async function doStep(){
+    const s = stepsBase[idx];
+    if(!s){ run=false; return; }
+    status.textContent = s.label; headerHint.textContent = '実行中…';
+    setActive(pipes[s.pipe]);
+
+    if(s.on) await s.on(ctx, parseFloat(speedSlider.value)||1);
+    if(s.pipe) await travel(pipes[s.pipe], duration(900));
+    if(s.wait) await new Promise(r=>setTimeout(r, duration(s.wait)));
+
+    idx++;
+    if(idx>=stepsBase.length){ run=false; setActive(); status.textContent='完了！'; headerHint.textContent='完了！'; }
+  }
+  async function loop(){ if(run) return; run=true; while(run && idx<stepsBase.length){ await doStep(); } }
+  function reset(){ run=false; idx=0; ctx={raw:'',res:''}; pkt.setAttribute('visibility','hidden'); monitor.textContent='ここに結果'; setActive(); status.textContent='準備完了'; headerHint.textContent='準備完了'; resetFile(); }
+
+  $('#play').addEventListener('click',()=>{ if(!run && idx>=stepsBase.length) reset(); if(run){ run=false; headerHint.textContent='一時停止中'; } else { loop(); } });
+  $('#step').addEventListener('click',()=>{ if(!run && idx>=stepsBase.length) reset(); if(!run) doStep(); });
+  $('#reset').addEventListener('click',reset);
+  speedSlider.addEventListener('input',()=>{ speedVal.textContent = (parseFloat(speedSlider.value)||1).toFixed(1)+'x'; });
+
+  // 初期
+  (function init(){ const p = pipes.im.getPointAtLength(0); pkt.setAttribute('cx',p.x); pkt.setAttribute('cy',p.y); speedVal.textContent='1.0x'; reset(); say('準備完了'); })();
+})();
+</script>
+</body>
+</html>
